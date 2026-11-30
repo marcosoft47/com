@@ -1,8 +1,9 @@
 %{
-    // bison -d gramatica.y && flex gramatica.l && gcc gramatica.tab.c lex.yy.c -o analisador -lm
+    // bison -d gramatica.y && flex gramatica.l && gcc gramatica.tab.c lex.yy.c tabela.c semantico.c -o analisador -lm
 
     #include <stdio.h>
     #include <stdlib.h>
+    #include <string.h>
 
     extern int yylex(void);
     extern int yylineno;
@@ -10,6 +11,21 @@
 
     void yyerror(const char *msg);
 %}
+
+/* Copiado também para gramatica.tab.h, pois o tipo InfoExpr aparece no %union */
+%code requires {
+    #include "semantico.h"
+}
+
+/* Valores semânticos (yylval / $n) */
+%union {
+    char *nome;      /* NOME, identificador */
+    double num;      /* NUMERO */
+    InfoExpr expr;   /* expressões */
+}
+
+/* Rastreia a linha de cada símbolo (@n.first_line) para as mensagens */
+%locations
 
 /* Mensagens de erro mais detalhadas (tokens esperados) */
 %define parse.error verbose
@@ -25,17 +41,24 @@
 
 /* ---------- Terminais ---------- */
 
-%token NOME NUMERO
+%token <nome> NOME
+%token <num>  NUMERO
 %token IF ELSE WHILE FOR IN DEF RETURN IMPORT
 %token IGUAL DIFERENTE MENOR_IGUAL MAIOR_IGUAL MENOR MAIOR
 %token INIDEBL FIMDEBL
+
+%type <nome> identificador
+%type <expr> expressao termo fator numero
+
+/* Libera o nome se o parser descartar o símbolo ao abortar por erro */
+%destructor { free($$); } <nome>
 
 %start programa
 
 %%
 
 programa
-    : lista_comandos
+    : lista_comandos                { sem_finaliza(); }
     ;
 
 lista_comandos
@@ -45,7 +68,7 @@ lista_comandos
 
 comando
     : atribuicao
-    | expressao
+    | expressao                     { /* valor descartado */ }
     | if
     | while
     | for
@@ -55,25 +78,25 @@ comando
     ;
 
 atribuicao
-    : identificador '=' expressao
+    : identificador '=' expressao   { sem_atribuicao($1, @1.first_line); free($1); }
     ;
 
 expressao
     : termo
-    | expressao '+' termo
-    | expressao '-' termo
+    | expressao '+' termo           { $$ = sem_binaria($1, '+', $3, @2.first_line); }
+    | expressao '-' termo           { $$ = sem_binaria($1, '-', $3, @2.first_line); }
     ;
 
 termo
     : fator
-    | termo '*' fator
-    | termo '/' fator
+    | termo '*' fator               { $$ = sem_binaria($1, '*', $3, @2.first_line); }
+    | termo '/' fator               { $$ = sem_binaria($1, '/', $3, @2.first_line); }
     ;
 
 fator
     : numero
-    | identificador
-    | '(' expressao ')'
+    | identificador                 { $$ = sem_uso_nome($1, @1.first_line); free($1); }
+    | '(' expressao ')'             { $$ = $2; }
     ;
 
 if
@@ -85,28 +108,41 @@ while
     : WHILE condicao ':' bloco
     ;
 
+/* A variável de controle é declarada depois da expressão (que não pode
+   usá-la) e antes do bloco (que pode) */
 for
-    : FOR identificador IN expressao ':' bloco
+    : FOR identificador IN expressao
+                                    { sem_variavel_for($2, @2.first_line); free($2); }
+      ':' bloco
     ;
 
+/* A função é declarada e o seu escopo é aberto antes dos parâmetros e do
+   corpo; o escopo é fechado ao fim da regra */
 funcao
-    : DEF identificador '(' parametros ')' ':' bloco
+    : DEF identificador             { sem_inicia_funcao($2, @2.first_line); free($2); }
+      '(' parametros ')' ':' bloco  { sem_fim_funcao(); }
     ;
 
 parametros
     : %empty
-    | identificador
-    | identificador ',' parametros
+    | parametro
+    | parametro ',' parametros
+    ;
+
+/* Não-terminal auxiliar (não existe na BNF): permite declarar cada parâmetro
+   ao ser reduzido, na ordem em que aparece */
+parametro
+    : identificador                 { sem_parametro($1, @1.first_line); free($1); }
     ;
 
 return
-    : RETURN
-    | RETURN expressao
+    : RETURN                        { sem_return(@1.first_line); }
+    | RETURN expressao              { sem_return(@1.first_line); }
     ;
 
 /* <import> não é definido na gramática base; assume-se "import NOME" */
 import
-    : IMPORT identificador
+    : IMPORT identificador          { sem_import($2, @2.first_line); free($2); }
     ;
 
 condicao
@@ -131,7 +167,7 @@ identificador
     ;
 
 numero
-    : NUMERO
+    : NUMERO                        { $$ = sem_numero($1); }
     ;
 
 %%
@@ -142,6 +178,13 @@ void yyerror(const char *msg) {
 
 int main(int argc, char **argv) {
     ++argv, --argc;
+
+    /* -t: imprime a tabela de símbolos de cada escopo ao fechá-lo */
+    if (argc > 0 && strcmp(argv[0], "-t") == 0) {
+        mostrar_tabela = 1;
+        ++argv, --argc;
+    }
+
     if (argc > 0) {
         yyin = fopen(argv[0], "r");
         if (!yyin) {
@@ -152,9 +195,15 @@ int main(int argc, char **argv) {
         yyin = stdin;
     }
 
-    if (yyparse() == 0) {
-        printf("Programa sintaticamente correto.\n");
-        return 0;
+    sem_inicia();   /* abre o escopo global */
+
+    if (yyparse() != 0)
+        return 1;
+
+    if (erros_semanticos > 0) {
+        fprintf(stderr, "%d erro(s) semântico(s) encontrado(s).\n", erros_semanticos);
+        return 1;
     }
-    return 1;
+    printf("Programa correto (léxica, sintática e semanticamente).\n");
+    return 0;
 }

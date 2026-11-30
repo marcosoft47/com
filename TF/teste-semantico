@@ -1,0 +1,29 @@
+import math
+import math
+
+def soma(a, b, a):
+    c = a + b
+    return c + d
+
+def soma(x):
+    return x
+
+def calcula(n):
+    total = n * 2
+    soma = 1
+    return total + soma
+
+x = 10
+y = x / (3 - 3)
+z = soma + 1
+math = 5
+w = x / (1 / 2)
+return x
+
+for i in w:
+    v = i + y + z
+
+def externa(p):
+    def interna(q):
+        return p + q + x
+    return p

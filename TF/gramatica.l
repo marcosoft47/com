@@ -1,9 +1,14 @@
 %{
-	// bison -d gramatica.y && flex gramatica.l && gcc gramatica.tab.c lex.yy.c -o analisador -lm
+	// bison -d gramatica.y && flex gramatica.l && gcc gramatica.tab.c lex.yy.c tabela.c semantico.c -o analisador -lm
 
     #include <stdio.h>
     #include <stdlib.h>
+    #include <string.h>
     #include "gramatica.tab.h"
+
+    /* Executado antes de toda ação: grava a linha do token em yylloc
+       (usada pelo Bison em @n.first_line) */
+    #define YY_USER_ACTION yylloc.first_line = yylloc.last_line = yylineno;
 
     void yyerror(const char *msg);
 
@@ -133,9 +138,9 @@ NUMERO  [0-9]
 
  /* ---------- Identificadores e números ---------- */
 
-{NOME}       { return NOME; }
+{NOME}       { yylval.nome = strdup(yytext); return NOME; }
 
-{NUMERO}+    { return NUMERO; }
+{NUMERO}+    { yylval.num = atof(yytext); return NUMERO; }
 
 \n  { BEGIN(INDENT); /* nova linha: analisa a indentação */ }
 
