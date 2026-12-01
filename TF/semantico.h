@@ -37,6 +37,7 @@ void sem_parametro(const char *nome, int linha);
 void sem_fim_funcao(void);
 
 InfoExpr sem_uso_nome(const char *nome, int linha);
+void     sem_chamada(const char *nome, int num_args, int linha);
 InfoExpr sem_numero(double valor);
 InfoExpr sem_binaria(InfoExpr esq, char op, InfoExpr dir, int linha);
 

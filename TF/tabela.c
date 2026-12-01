@@ -15,7 +15,7 @@ static void *aloca(size_t tamanho) {
     return p;
 }
 
-static char *copia(const char *s) {
+char *ts_copia(const char *s) {
     char *c = aloca(strlen(s) + 1);
     strcpy(c, s);
     return c;
@@ -29,10 +29,12 @@ static unsigned hash(const char *s) {
     return h % TAM_HASH;
 }
 
-void ts_abre_escopo(const char *nome, Simbolo *funcao) {
+void ts_abre_escopo(const char *nome, const char *nome_jvm, Simbolo *funcao) {
     Escopo *e = aloca(sizeof(Escopo));
-    e->nome = copia(nome);
+    e->nome = ts_copia(nome);
+    e->nome_jvm = ts_copia(nome_jvm);
     e->nivel = atual ? atual->nivel + 1 : 0;
+    e->prox_slot = e->nivel == 0 ? 1 : 0;   /* no main, o slot 0 é o args */
     e->funcao = funcao;
     e->pai = atual;
     atual = e;
@@ -49,10 +51,12 @@ void ts_fecha_escopo(void) {
     while (s) {
         Simbolo *prox = s->prox_ordem;
         free(s->nome);
+        free(s->nome_jvm);
         free(s);
         s = prox;
     }
     free(e->nome);
+    free(e->nome_jvm);
     free(e);
 }
 
@@ -63,9 +67,15 @@ Escopo *ts_escopo_atual(void) {
 /* Insere no escopo atual. Quem chama já verificou que o nome não existe nele. */
 Simbolo *ts_insere(const char *nome, Categoria categoria, int linha) {
     Simbolo *s = aloca(sizeof(Simbolo));
-    s->nome = copia(nome);
+    s->nome = ts_copia(nome);
     s->categoria = categoria;
     s->linha = linha;
+
+    /* Armazenamento na JVM: locais de função ganham um slot (double = 2);
+       variáveis globais viram campos estáticos (slot -1) */
+    s->slot = -1;
+    if (atual->nivel > 0 && (categoria == CAT_VARIAVEL || categoria == CAT_PARAMETRO))
+        s->slot = ts_novo_temporario();
 
     /* Insere no início do balde */
     unsigned h = hash(nome);
@@ -94,14 +104,30 @@ Simbolo *ts_busca_local(const char *nome) {
     return busca_em(atual, nome);
 }
 
-/* Busca do escopo atual até o global (usada no uso de nomes) */
-Simbolo *ts_busca(const char *nome) {
+/* Busca do escopo atual até o global (usada no uso de nomes). Se "onde"
+   não for NULL, recebe o escopo em que o nome foi encontrado. */
+Simbolo *ts_busca_escopo(const char *nome, Escopo **onde) {
     for (Escopo *e = atual; e; e = e->pai) {
         Simbolo *s = busca_em(e, nome);
-        if (s)
+        if (s) {
+            if (onde)
+                *onde = e;
             return s;
+        }
     }
     return NULL;
+}
+
+Simbolo *ts_busca(const char *nome) {
+    return ts_busca_escopo(nome, NULL);
+}
+
+/* Reserva 2 slots locais (um double) no escopo atual. Usado pelas variáveis
+   locais e pelos temporários ocultos do for (contador e limite). */
+int ts_novo_temporario(void) {
+    int slot = atual->prox_slot;
+    atual->prox_slot += 2;
+    return slot;
 }
 
 const char *ts_nome_categoria(Categoria categoria) {
@@ -129,14 +155,18 @@ void ts_imprime_escopo(const Escopo *e) {
         printf("  (vazio)\n");
         return;
     }
-    printf("  Nome           Categoria   Linha  Usos  Info\n");
+    printf("  Nome           Categoria   Linha  Usos  JVM\n");
     for (const Simbolo *s = e->primeiro; s; s = s->prox_ordem) {
         printf("  ");
         coluna(s->nome, 15);
         coluna(ts_nome_categoria(s->categoria), 12);
         printf("%-7d%-5d", s->linha, s->usos);
         if (s->categoria == CAT_FUNCAO)
-            printf(" %d parâmetro(s)", s->num_params);
+            printf(" método %s, %d parâmetro(s)", s->nome_jvm, s->num_params);
+        else if (s->slot >= 0)
+            printf(" slot local %d", s->slot);
+        else if (s->categoria == CAT_VARIAVEL)
+            printf(" campo estático");
         printf("\n");
     }
 }
