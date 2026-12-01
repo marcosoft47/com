@@ -6,3 +6,6 @@ lex.yy.c
 
 *.zip
 .vscode/
+# Gerados pelo compilador (assembly Jasmin e bytecode)
+*.j
+*.class

@@ -1,4 +1,6 @@
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <stdarg.h>
 #include "semantico.h"
 #include "tabela.h"
@@ -55,7 +57,7 @@ static void fecha_escopo(void) {
 }
 
 void sem_inicia(void) {
-    ts_abre_escopo("global", NULL);
+    ts_abre_escopo("global", "main", NULL);
 }
 
 void sem_finaliza(void) {
@@ -115,15 +117,30 @@ void sem_return(int linha) {
 */
 void sem_inicia_funcao(const char *nome, int linha) {
     Simbolo *f = NULL;
+    Escopo *e = ts_escopo_atual();
+
+    /* Nome do método na JVM: funções aninhadas viram métodos estáticos comuns,
+       com o nome da função externa como prefixo (externa$interna) */
+    char *nome_jvm;
+    if (e->nivel == 0) {
+        nome_jvm = ts_copia(nome);
+    } else {
+        nome_jvm = malloc(strlen(e->nome_jvm) + strlen(nome) + 2);
+        sprintf(nome_jvm, "%s$%s", e->nome_jvm, nome);
+    }
+
     Simbolo *s = ts_busca_local(nome);
-    if (s)
+    if (s) {
         erro(linha, "redeclaração de '%s' como função (já declarado como %s na linha %d)",
              nome, ts_nome_categoria(s->categoria), s->linha);
-    else
+    } else {
         f = ts_insere(nome, CAT_FUNCAO, linha);
+        f->nome_jvm = ts_copia(nome_jvm);
+    }
 
     /* Abre o escopo mesmo com erro, para continuar analisando o corpo */
-    ts_abre_escopo(nome, f);
+    ts_abre_escopo(nome, nome_jvm, f);
+    free(nome_jvm);
 }
 
 void sem_parametro(const char *nome, int linha) {
@@ -147,7 +164,8 @@ void sem_fim_funcao(void) {
 /* Uso de um nome como valor numa expressão */
 InfoExpr sem_uso_nome(const char *nome, int linha) {
     InfoExpr r = { 0, 0.0 };
-    Simbolo *s = ts_busca(nome);
+    Escopo *onde;
+    Simbolo *s = ts_busca_escopo(nome, &onde);
 
     if (!s) {
         erro(linha, "'%s' não foi declarado", nome);
@@ -161,7 +179,30 @@ InfoExpr sem_uso_nome(const char *nome, int linha) {
     if (s->categoria == CAT_FUNCAO || s->categoria == CAT_MODULO)
         erro(linha, "'%s' é %s (declarado na linha %d) e não pode ser usado como valor numérico",
              nome, ts_nome_categoria(s->categoria), s->linha);
+    else if (onde != ts_escopo_atual() && onde->nivel > 0)
+        /* Closure: na JVM cada função é um método estático separado, que não
+           enxerga as variáveis locais de outro método */
+        erro(linha, "'%s' é local da função '%s'; usar variáveis da função externa "
+             "(closure) não é suportado", nome, onde->nome);
     return r;
+}
+
+/* Chamada f(a1, ..., an) */
+void sem_chamada(const char *nome, int num_args, int linha) {
+    Simbolo *s = ts_busca(nome);
+    if (!s) {
+        erro(linha, "função '%s' não foi declarada", nome);
+        return;
+    }
+    s->usos++;
+    if (s->categoria != CAT_FUNCAO) {
+        erro(linha, "'%s' é %s (declarado na linha %d) e não pode ser chamado",
+             nome, ts_nome_categoria(s->categoria), s->linha);
+        return;
+    }
+    if (num_args != s->num_params)
+        erro(linha, "função '%s' espera %d argumento(s), mas recebeu %d",
+             nome, s->num_params, num_args);
 }
 
 InfoExpr sem_numero(double valor) {

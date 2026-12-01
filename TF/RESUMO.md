@@ -1,12 +1,14 @@
 # Resumo do sistema
 
-Este é um analisador **léxico, sintático e semântico** para uma linguagem
-parecida com Python, definida em `gramatica-base`. Ele lê um arquivo-fonte e
-responde se o programa está correto ou aponta os erros com o número da linha:
-o primeiro erro léxico, de indentação ou sintático (que interrompe a análise),
-ou **todos** os erros semânticos (nomes não declarados, redeclarações,
-`return` fora de função, divisão por zero...). Ele não gera código nem monta
-árvore: as verificações semânticas são feitas durante o próprio parsing.
+Este é um **compilador** para uma linguagem parecida com Python, definida em
+`gramatica-base`, que gera código para a **JVM**. Ele lê um arquivo-fonte e
+aponta os erros com o número da linha: o primeiro erro léxico, de indentação
+ou sintático (que interrompe a análise), ou **todos** os erros semânticos
+(nomes não declarados, redeclarações, `return` fora de função, número errado
+de argumentos, divisão por zero...). Se o programa estiver correto, gera um
+arquivo em assembly **Jasmin** (`.j`), que o montador Jasmin transforma em
+bytecode (`.class`) e a JVM executa. Não há árvore sintática: análise
+semântica e geração de código são feitas durante o próprio parsing.
 
 Para os detalhes de cada seção dos arquivos, veja [`FLUXO.md`](FLUXO.md).
 
@@ -15,12 +17,16 @@ Para os detalhes de cada seção dos arquivos, veja [`FLUXO.md`](FLUXO.md).
 ## 1. Funcionamento em uma frase por etapa
 
 ```
-arquivo-fonte ──► [Flex: yylex]  ──tokens──► [Bison: yyparse] ──► "correto" ou erro
+arquivo-fonte ──► [Flex: yylex]  ──tokens──► [Bison: yyparse] ──► erros, ou...
                   caracteres → tokens        tokens → estrutura   │
                                                                   │ ações das regras
-                                                                  ▼
-                                             [semantico.c] ◄──► [tabela.c]
-                                             regras de sentido   tabela de símbolos
+                                              ┌───────────────────┴──────────────┐
+                                              ▼                                  ▼
+                                        [semantico.c] ◄──► [tabela.c] ◄──► [codigo.c]
+                                        regras de sentido   tabela de        instruções
+                                                            símbolos         Jasmin
+                                                                                 │
+     ... prog.j ──► [Jasmin] ──► prog.class ──► [JVM: java prog] ──► saída  ◄────┘
 ```
 
 1. O **analisador léxico** (`gramatica.l`, gerado pelo Flex) lê caracteres e os
@@ -33,18 +39,25 @@ arquivo-fonte ──► [Flex: yylex]  ──tokens──► [Bison: yyparse] �
    regras do Bison, no momento em que cada regra é reduzida. Ele consulta e
    atualiza a **tabela de símbolos** (`tabela.c`) para verificar se o programa
    faz sentido: se cada nome usado foi declarado, se não há redeclarações, etc.
-4. Tudo funciona em **pipeline sob demanda e numa passada só**: o parser chama
-   `yylex()` sempre que precisa de mais um token, e as verificações semânticas
-   acontecem conforme as regras são reconhecidas. A entrada não é tokenizada
-   inteira antes, e não há uma segunda passada sobre uma árvore.
+4. O **gerador de código** (`codigo.c`) também é chamado pelas ações: cada
+   redução emite as instruções da JVM correspondentes, usando a tabela de
+   símbolos para saber onde cada variável está guardada. No fim, se não houve
+   erros, escreve o arquivo `.j`.
+5. O **Jasmin** (`lib/jasmin.jar`) monta o `.j` em `.class`, e a **JVM** o
+   executa. O script `executa.sh` faz as três etapas.
+6. A compilação funciona em **pipeline sob demanda e numa passada só**: o
+   parser chama `yylex()` sempre que precisa de mais um token, e verificações e
+   código são produzidos conforme as regras são reconhecidas. A entrada não é
+   tokenizada inteira antes, e não há uma segunda passada sobre uma árvore.
 
 ---
 
 ## 2. Destaque: a tabela de símbolos
 
-A tabela de símbolos é a estrutura central do analisador semântico. Ela
-responde, a cada ponto do programa, à pergunta **"que nomes existem aqui, e o
-que eles são?"**.
+A tabela de símbolos é a estrutura central do analisador semântico e do
+gerador de código. Ela responde, a cada ponto do programa, a duas perguntas:
+**"que nomes existem aqui, e o que eles são?"** (semântica) e **"onde o valor
+de cada nome fica na JVM?"** (geração de código).
 
 ### 2.1 O que é guardado
 
@@ -56,14 +69,16 @@ Cada nome declarado vira um `Simbolo`:
 | `categoria` | `variável`, `parâmetro`, `função` ou `módulo` |
 | `linha` | onde foi declarado (para as mensagens de erro) |
 | `usos` | quantas vezes foi lido numa expressão (para avisar sobre não usados) |
-| `num_params` | número de parâmetros (só funções) |
+| `num_params` | número de parâmetros (só funções); conferido em cada chamada |
+| `nome_jvm` | nome do método na JVM (só funções; ex.: `externa$dobro`) |
+| `slot` | slot local na JVM, ou −1 para variáveis globais (campos estáticos) |
 
 Não há campo de tipo: a linguagem só tem números, então a "checagem de tipos"
 se resume a impedir que uma função ou um módulo seja usado como número.
 
 Um nome é **declarado** quando aparece em: atribuição (`x = ...`), variável de
 `for`, `def` (a função e cada parâmetro) e `import`. É **usado** quando aparece
-numa expressão.
+numa expressão, como valor (`x`) ou chamada (`f(x)`).
 
 ### 2.2 Como ela é organizada: pilha de escopos + hash
 
@@ -94,11 +109,14 @@ A diferença entre declarar e usar um nome está em **onde** se procura:
 | Busca | Onde procura | Usada em | Exemplo de erro que detecta |
 |---|---|---|---|
 | `ts_busca_local` | só no escopo atual | declarações | `def f(a, a)`, função redeclarada, atribuição a uma função |
-| `ts_busca` | do escopo atual até o global, subindo por `pai` | usos em expressões | `'x' não foi declarado` |
+| `ts_busca` | do escopo atual até o global, subindo por `pai` | usos em expressões e chamadas | `'x' não foi declarado`, número errado de argumentos |
 
 `ts_busca` devolve a declaração **mais interna**, o que implementa o
 *sombreamento* e a resolução de nomes de Python (local → funções externas →
-global). Por exemplo, dentro de uma função, `soma = 1` cria uma variável local
+global). Uma variante informa também **em qual escopo** o nome foi achado: se
+for uma variável de uma função externa (nem do escopo atual, nem global), é
+uma *closure*, que não é suportada na JVM (cada função é um método separado,
+que não enxerga as locais de outro). Por exemplo, dentro de uma função, `soma = 1` cria uma variável local
 `soma` mesmo que exista uma função global `soma`, e a partir daí `soma` se
 refere à variável local.
 
@@ -118,9 +136,9 @@ def media(a, b, c):        ← ação no meio: insere "media" no global; abre es
 |---|---|
 | início (`main`) | abre o escopo `global` |
 | `def f` | insere `f` no escopo atual (antes do corpo, permitindo recursão) e abre o escopo `f` |
-| cada parâmetro | insere no escopo `f` e incrementa `num_params` de `f` |
-| fim da função | verifica não usados e **destrói** o escopo `f` |
-| fim do programa | verifica não usados e destrói o `global` |
+| cada parâmetro | insere no escopo `f`, recebe o próximo slot e incrementa `num_params` de `f` |
+| fim da função | o gerador lê o escopo para montar o método (`.limit locals`, prólogo); depois, verifica não usados e **destrói** o escopo `f` |
+| fim do programa | o gerador lê as variáveis globais para declarar os campos; idem para o `global` |
 
 Como cada escopo é destruído ao fechar, a tabela contém em cada momento
 **exatamente os nomes visíveis naquele ponto do programa**: os nomes locais de
@@ -130,23 +148,110 @@ Com `./analisador -t arquivo`, cada escopo é impresso no momento em que fecha:
 
 ```
 === Escopo 'fatorial' (nível 1) ===
-  Nome           Categoria   Linha  Usos  Info
-  n              parâmetro   3      3
-  resultado      variável    4      2
+  Nome           Categoria   Linha  Usos  JVM
+  n              parâmetro   3      3     slot local 0
+  resultado      variável    4      2     slot local 2
 ...
 === Escopo 'global' (nível 0) ===
-  Nome           Categoria   Linha  Usos  Info
+  Nome           Categoria   Linha  Usos  JVM
   math           módulo      1      0
-  fatorial       função      3      0     1 parâmetro(s)
-  x              variável    16     9
+  fatorial       função      3      0     método fatorial, 1 parâmetro(s)
+  x              variável    16     9     campo estático
   ...
 ```
 
+### 2.5 Papel na geração de código: onde cada valor mora
+
+No momento da inserção, a tabela decide o **armazenamento** de cada variável
+na JVM, e o gerador só consulta essa decisão:
+
+| Declarado em | Armazenamento | Instruções geradas |
+|---|---|---|
+| escopo global | campo estático da classe (`.field public static x D`) | `getstatic` / `putstatic` |
+| função | slot local do método | `dload n` / `dstore n` |
+
+- Cada escopo tem um contador `prox_slot`, e cada variável ou parâmetro
+  consome **2 slots**, porque um `double` ocupa dois na JVM.
+- Os parâmetros são inseridos primeiro e na ordem, então ficam nos slots 0, 2,
+  4…, exatamente onde a JVM entrega os argumentos de um método estático.
+- No escopo global (método `main`), o slot 0 é o `String[] args`, então o
+  contador começa em 1. Ali só os temporários dos laços `for` usam slots.
+- Ao fechar uma função, `prox_slot` é o `.limit locals` do método.
+
+Sem a tabela, o gerador não saberia se `x` numa expressão é `getstatic` ou
+`dload 4`. Como a busca percorre os escopos do mais interno para fora, uma
+variável local que sombreia uma global gera `dload`, e a global continua
+acessível por `getstatic` nas outras funções.
+
 ---
 
-## 3. Estratégias adotadas
+## 3. Decisões da linguagem para poder executar
 
-### 3.1 Indentação transformada em tokens
+A linguagem de `gramatica-base` só **descreve** programas: não tem como mostrar
+um resultado e não tem como chamar uma função. Para que a execução na JVM
+fosse útil, foram tomadas duas decisões.
+
+### 3.1 Um comando formado só por uma expressão imprime o seu valor
+
+A gramática já tinha `comando : expressao`, mas uma expressão solta não tinha
+efeito nenhum. A regra adotada foi: **o valor é impresso**, como no REPL
+(modo interativo) do Python, em que digitar `x + y` mostra o resultado.
+
+Por que essa opção:
+
+- **Não muda a gramática.** A regra já existia; só ganhou significado. Um
+  comando `print(...)` exigiria strings ou chamadas a funções embutidas, que
+  a linguagem não tem.
+- **Dá um significado útil a uma construção que seria inútil.** Sem isso,
+  `x + y` como comando seria código morto (a última linha do arquivo `teste`
+  é exatamente isso).
+- **É familiar** para quem conhece Python e permite imprimir valores em
+  qualquer ponto do programa, inclusive dentro de laços e funções. A
+  alternativa de imprimir todas as globais no fim só mostraria o estado final.
+
+Na implementação, a ação de `comando : expressao` emite
+`invokestatic <classe>/imprime(D)V`, um método auxiliar incluído em toda
+classe gerada, que mostra `11` em vez de `11.0` quando o valor é inteiro.
+
+### 3.2 Chamada de função adicionada à gramática
+
+`gramatica-base` tem `def`, parâmetros e `return`, mas não tem chamada:
+`f(x)` não era uma expressão válida. Sem ela, **nenhuma função jamais
+executaria**: o compilador geraria os métodos, mas eles seriam código morto, e
+`return` e parâmetros não teriam efeito observável. Foi acrescentada a regra:
+
+```
+fator            : identificador '(' argumentos ')'
+argumentos       : ε | lista_argumentos
+lista_argumentos : expressao | expressao ',' lista_argumentos
+```
+
+Por que essa forma:
+
+- **É a sintaxe do Python** e entra em `fator`, então uma chamada pode
+  aparecer em qualquer expressão (`n * fatorial(n - 1)`) e também sozinha
+  como comando (o que imprime o resultado, por 3.1).
+- **Fecha a parte semântica que faltava.** Com chamadas, a tabela de símbolos
+  passa a conferir que o nome é uma função e que o número de argumentos é
+  igual a `num_params`. A recursão funciona porque a função é inserida na
+  tabela antes do seu corpo.
+- **Mapeia direto para a JVM.** Cada função é um método estático
+  `f(DD...D)D`, e a chamada é empilhar os argumentos e `invokestatic`.
+
+O custo é **2 conflitos shift/reduce novos** (`%expect` passou de 3 para 5).
+Como a gramática não tem separador de comandos, depois de um nome um `(` pode
+ser o início dos argumentos ou de um novo comando entre parênteses. O Bison
+faz shift (vale a chamada), que é o comportamento esperado em Python. O efeito
+colateral é que um comando não pode começar com `(` logo depois de outro que
+termina com um nome; isso está documentado como limitação.
+
+---
+
+## 4. Estratégias adotadas
+
+
+
+### 4.1 Indentação transformada em tokens
 
 A linguagem marca blocos com indentação, e uma gramática livre de contexto não
 consegue "contar espaços". A solução, a mesma do tokenizador do Python, foi
@@ -167,7 +272,7 @@ explícitos de abertura e fechamento de bloco:
 Com isso, para o parser, `INIDEBL ... FIMDEBL` fazem o mesmo papel que `{ ... }`
 em C, e a gramática continua livre de contexto.
 
-### 3.2 Estado léxico exclusivo para o início de linha
+### 4.2 Estado léxico exclusivo para o início de linha
 
 O Flex usa um *start condition* exclusivo, `INDENT`, ativado depois de cada `\n`
 e no início do arquivo. Nesse estado, só as regras de indentação valem, então
@@ -178,14 +283,14 @@ Para medir os espaços sem perder o primeiro caractere do comando, a regra casa
 "espaços + 1 caractere visível" e usa `yyless` para **devolver esse caractere à
 entrada**. É um lookahead de um caractere feito à mão.
 
-### 3.3 Fila de `FIMDEBL` pendentes
+### 4.3 Fila de `FIMDEBL` pendentes
 
 Um único recuo pode fechar vários blocos, mas `yylex()` só retorna um token por
 chamada. A estratégia foi contar os fechamentos em `fimdebl_pendentes`, retornar
 um e, no **início de cada chamada seguinte** de `yylex()`, entregar os
 restantes antes de ler qualquer caractere novo.
 
-### 3.4 Precedência de operadores pela própria gramática
+### 4.4 Precedência de operadores pela própria gramática
 
 Em vez de `%left` e `%right`, a precedência e a associatividade vêm da
 **estratificação** da gramática:
@@ -200,27 +305,30 @@ A recursão à esquerda (`expressao '+' termo`) torna os operadores associativos
 à esquerda. A gramática segue fiel à BNF original e não tem ambiguidade nas
 expressões.
 
-### 3.5 Tokens de um caractere pelo próprio código ASCII
+### 4.5 Tokens de um caractere pelo próprio código ASCII
 
 Os tokens `= + - * / ( ) : ,` são retornados como `yytext[0]` e usados no Bison
 como literais (`'+'`, `':'`...). Isso evita declarar um `%token` para cada um.
 Não há colisão porque os tokens nomeados do Bison começam em 258.
 
-### 3.6 Palavras reservadas por prioridade de regra
+### 4.6 Palavras reservadas por prioridade de regra
 
 As palavras reservadas não ficam numa tabela consultada depois. Elas são
 regras próprias, escritas **antes** da regra de `NOME`. O critério de desempate
 do Flex (casamento mais longo e, em caso de empate, a primeira regra) faz `if`
 ser palavra reservada e `ifx` ser identificador.
 
-### 3.7 Ambiguidade do `return` tratada explicitamente
+### 4.7 Ambiguidades tratadas explicitamente
 
-Como não há separador de comandos, `return` seguido de algo que inicia uma
-expressão é ambíguo e gera 3 conflitos shift/reduce, um para cada um de `NOME`,
-`NUMERO` e `(`. Eles foram analisados e documentados com `%expect 3`, e ficam
-resolvidos por **shift**: a expressão pertence ao `return`.
+Como não há separador de comandos, a gramática tem 5 conflitos shift/reduce
+conhecidos, analisados e documentados com `%expect 5`, todos resolvidos por
+**shift**:
 
-### 3.8 Análise semântica dirigida pela sintaxe
+- 3 do `return`: seguido de algo que inicia uma expressão (`NOME`, `NUMERO`
+  ou `(`), a expressão pertence ao `return`;
+- 2 da chamada de função: um nome seguido de `(` é uma chamada (veja 3.2).
+
+### 4.8 Análise semântica dirigida pela sintaxe
 
 Em vez de construir uma árvore sintática e percorrê-la depois, as verificações
 semânticas ficam nas **ações das regras** do Bison e acontecem enquanto o
@@ -246,6 +354,9 @@ Verificações feitas:
 |---|---|
 | nome usado sem ter sido declarado antes | erro |
 | função ou módulo usado como valor numérico | erro |
+| chamada de algo que não é função, ou de função não declarada | erro |
+| chamada com número de argumentos diferente do de parâmetros | erro |
+| uso de variável local da função externa (closure) | erro |
 | atribuição a uma função ou a um módulo | erro |
 | função redeclarada no mesmo escopo | erro |
 | parâmetro repetido | erro |
@@ -255,14 +366,14 @@ Verificações feitas:
 | módulo importado duas vezes | aviso |
 | variável ou parâmetro que nunca é lido | aviso |
 
-### 3.9 Dobramento de constantes
+### 4.9 Dobramento de constantes
 
 O atributo `InfoExpr` permite calcular em tempo de compilação o valor de
 subexpressões só com números. Isso é usado para detectar divisão por zero
 mesmo quando o divisor é uma expressão (`x / (3 - 3)`). Os valores são
 `double`, para que `x / (1 / 2)` não seja acusado por engano.
 
-### 3.10 Linha exata de cada símbolo (`%locations`)
+### 4.10 Linha exata de cada símbolo (`%locations`)
 
 O parser costuma já ter lido o token seguinte, possivelmente de outra linha,
 quando reduz uma regra. Por isso o `yylineno` não serve para os erros
@@ -270,7 +381,7 @@ semânticos. A macro `YY_USER_ACTION` do Flex grava a linha de cada token em
 `yylloc`, e o Bison (com `%locations`) a propaga para os símbolos, disponível
 nas ações como `@n.first_line`.
 
-### 3.11 Tratamento de erros
+### 4.11 Tratamento de erros
 
 - **Léxico:** a regra coringa `.` captura qualquer caractere fora da linguagem,
   informa a linha e encerra.
@@ -288,9 +399,9 @@ nas ações como `@n.first_line`.
 
 ---
 
-## 4. Algoritmos
+## 5. Algoritmos
 
-### 4.1 Analisador léxico: autômato finito determinístico (Flex)
+### 5.1 Analisador léxico: autômato finito determinístico (Flex)
 
 O Flex transforma as expressões regulares das regras num **AFD (autômato finito
 determinístico)** que roda em tempo linear sobre a entrada:
@@ -315,7 +426,7 @@ Na execução, `yylex()` aplica o **casamento mais longo** (*maximal munch*):
 
 Custo: **O(n)** no tamanho da entrada, em geral com pouco ou nenhum retrocesso.
 
-### 4.2 Indentação: algoritmo de pilha
+### 5.2 Indentação: algoritmo de pilha
 
 O controle de blocos é um algoritmo de pilha executado uma vez por linha:
 
@@ -331,7 +442,7 @@ no fim do arquivo: emite um FIMDEBL para cada nível ainda empilhado
 Cada nível é empilhado e desempilhado uma única vez, então o custo total é
 linear.
 
-### 4.3 Analisador sintático: LALR(1) ascendente (Bison)
+### 5.3 Analisador sintático: LALR(1) ascendente (Bison)
 
 O Bison gera um parser **LR ascendente (bottom-up)** do tipo **LALR(1)**, que é o
 padrão dele:
@@ -348,7 +459,7 @@ padrão dele:
 3. Monta as tabelas **ACTION** (estado × terminal → shift / reduce / accept /
    erro) e **GOTO** (estado × não-terminal → estado).
 4. Resolve conflitos: um conflito shift/reduce é resolvido por **shift** (é o caso
-   dos 3 do `return`, previstos com `%expect 3`).
+   dos 5 conflitos previstos com `%expect 5`, veja 4.7).
 
 **Execução (`yyparse`): autômato de pilha guiado pelas tabelas**
 
@@ -359,7 +470,8 @@ repita:
     s ← topo da pilha
     caso ACTION[s, a]:
         shift t:        empilha t; a ← yylex()
-        reduce A → β:   executa a ação semântica da regra (pode usar $1..$n, @1..@n);
+        reduce A → β:   executa a ação da regra: verificação semântica e
+                        emissão de código (pode usar $1..$n, @1..@n);
                         desempilha |β| estados;
                         empilha GOTO[topo, A] com o valor $$
         accept:         retorna 0          → main verifica erros semânticos
@@ -377,7 +489,7 @@ expressões (`expressao '+' termo`) sem nenhuma transformação. Um parser
 descendente LL(1), do tipo calculado no `first follow/firstfollow.py`, exigiria
 eliminar a recursão à esquerda e fatorar a gramática.
 
-### 4.4 Análise semântica: tabela de símbolos com escopos
+### 5.4 Análise semântica: tabela de símbolos com escopos
 
 ```
 declaração de n (atribuição, for, def, parâmetro, import):
@@ -401,9 +513,41 @@ fim f:   para cada símbolo de f com usos = 0: aviso; desempilha e libera
 - Cada símbolo é inserido, verificado e liberado uma única vez, então o custo
   total é **linear** no tamanho do programa.
 
+### 5.5 Geração de código: tradução dirigida pela sintaxe para máquina de pilha
+
+A JVM é uma máquina de pilha, e o parser ascendente reduz em **pós-ordem**
+(operandos antes do operador). Por isso basta cada ação emitir a sua
+instrução:
+
+```
+numero              → empilha a constante (ldc2_w N; l2d)
+fator: nome         → empilha a variável  (getstatic / dload, conforme a tabela)
+e1 op e2            → dadd / dsub / dmul / ddiv   (e1 e e2 já estão na pilha)
+nome = e            → putstatic / dstore
+f(e1, ..., en)      → invokestatic classe/f(D...D)D
+comando: e          → invokestatic classe/imprime(D)V
+condicao: e1 op e2  → dcmpl/dcmpg; if<oposto> Lfalso   (devolve Lfalso)
+```
+
+- **Rótulos** vêm de um contador. O rótulo do fim do `if` e o de início do
+  `while` são emitidos em **ações no meio da regra** (ou na regra auxiliar
+  `inicio_if`), para cair na posição certa do código.
+- **`for i in n`** vira `range(n)`, com limite e contador em slots
+  temporários ocultos (alterar `i` no corpo não muda a iteração).
+- **Buffers.** Cada método é montado num buffer, numa pilha paralela à de
+  escopos. `.limit stack` é a altura máxima da pilha, somando o efeito de cada
+  instrução emitida. `.limit locals` vem da tabela de símbolos. O arquivo `.j`
+  só é escrito no fim, se não houver erros.
+- **Robustez na JVM.** Cada método começa zerando as suas locais, porque o
+  verificador de bytecode rejeita ler um slot que pode não ter sido escrito.
+  Todo método termina com um `return 0` implícito. Inteiros são carregados
+  como `long` + `l2d`, porque o Jasmin 2.4 lê literais `double` com precisão
+  de `float`.
+- Custo: **O(1)** por redução, ou seja, **O(n)** no total.
+
 ---
 
-## 5. Quadro-resumo
+## 6. Quadro-resumo
 
 | Componente | Ferramenta | Algoritmo / técnica | Complexidade |
 |---|---|---|---|
@@ -412,8 +556,11 @@ fim f:   para cada símbolo de f com usos = 0: aviso; desempilha e libera
 | Blocos | C no Flex | Pilha de larguras + contador de `FIMDEBL` pendentes | O(n) total |
 | Análise sintática | Bison | LALR(1), shift-reduce com tabelas ACTION/GOTO | O(n) tokens |
 | Precedência | Gramática | Estratificação `expressao`/`termo`/`fator` + recursão à esquerda | — |
-| Ambiguidade do `return` | Bison | Conflito shift/reduce resolvido por shift (`%expect 3`) | — |
+| Ambiguidades (`return`, chamada) | Bison | 5 conflitos shift/reduce resolvidos por shift (`%expect 5`) | — |
 | Análise semântica | Ações do Bison + `semantico.c` | Tradução dirigida pela sintaxe numa passada, atributos sintetizados, ações no meio da regra | O(n) |
 | Tabela de símbolos | `tabela.c` | Pilha de escopos (encadeada por `pai`), cada um com hash djb2 + encadeamento | O(1) médio por operação |
 | Divisão por zero | `semantico.c` | Dobramento de constantes no atributo `InfoExpr` | O(1) por operação |
+| Geração de código | Ações do Bison + `codigo.c` | Emissão em pós-ordem para máquina de pilha, rótulos por ações no meio da regra, buffers por método | O(n) |
+| Armazenamento | `tabela.c` | Globais → campos estáticos; locais/parâmetros → slots (2 por `double`) | O(1) por símbolo |
+| Montagem e execução | Jasmin + JVM | `.j` → `.class` (versão 45.3) → `java` | — |
 | Erros | Flex + Bison + semântico | Regra coringa `.`, `parse.error verbose`, `yylineno`/`yylloc`; léxico/sintático param no 1º erro, semânticos são todos listados | — |
