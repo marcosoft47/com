@@ -3,6 +3,16 @@ lex.yy.c
 *.tab.c
 *.tab.h
 *.output
+build/
+
+# Auxiliares do LaTeX
+*.aux
+*.fdb_latexmk
+*.fls
+*.synctex.gz
+*.toc
+*.out
+*.log
 
 *.zip
 .vscode/

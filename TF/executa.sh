@@ -1,7 +1,7 @@
 #!/bin/sh
 # Compila um programa-fonte para a JVM e o executa.
 #
-#   ./executa.sh arquivo        (ex.: ./executa.sh teste-execucao)
+#   ./executa.sh arquivo        (ex.: ./executa.sh testes/teste-execucao)
 #
 # Etapas:
 #   1. ./analisador arquivo      → análise léxica, sintática e semântica; gera <classe>.j
@@ -9,7 +9,7 @@
 #   3. java <classe>             → executa na JVM
 #
 # As mensagens do analisador e do Jasmin vão para stderr, então só a saída do
-# programa vai para stdout (ex.: ./executa.sh teste > saida.txt).
+# programa vai para stdout (ex.: ./executa.sh testes/teste > saida.txt).
 
 set -e
 

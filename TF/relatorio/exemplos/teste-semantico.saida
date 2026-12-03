@@ -1,0 +1,11 @@
+Aviso na linha 2: módulo 'math' já foi importado na linha 1
+Erro semântico na linha 4: parâmetro 'a' repetido na função 'soma'
+Erro semântico na linha 6: 'd' não foi declarado
+Erro semântico na linha 8: redeclaração de 'soma' como função (já declarado como função na linha 4)
+Erro semântico na linha 17: divisão por zero
+Erro semântico na linha 18: 'soma' é função (declarado na linha 4) e não pode ser usado como valor numérico
+Erro semântico na linha 19: 'math' é módulo (declarado na linha 1) e não pode receber atribuição
+Erro semântico na linha 21: 'return' fora de uma função
+Erro semântico na linha 28: 'p' é local da função 'externa'; usar variáveis da função externa (closure) não é suportado
+Aviso na linha 24: variável 'v' recebe valor mas nunca é usada
+8 erro(s) semântico(s) encontrado(s).

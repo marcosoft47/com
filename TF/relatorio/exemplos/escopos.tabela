@@ -1,0 +1,14 @@
+=== Escopo 'dobro' (nível 2) ===
+  Nome           Categoria   Linha  Usos  JVM
+  q              parâmetro   4      1     slot local 0
+
+=== Escopo 'externa' (nível 1) ===
+  Nome           Categoria   Linha  Usos  JVM
+  p              parâmetro   3      1     slot local 0
+  dobro          função      4      1     método externa$dobro, 1 parâmetro(s)
+  total          variável    6      1     slot local 2
+
+=== Escopo 'global' (nível 0) ===
+  Nome           Categoria   Linha  Usos  JVM
+  total          variável    1      1     campo estático
+  externa        função      3      1     método externa, 1 parâmetro(s)

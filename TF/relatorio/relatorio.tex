@@ -1,0 +1,599 @@
+% Compilar: pdflatex relatorio.tex (duas vezes) ou latexmk -pdf relatorio.tex
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage[scaled=0.95]{helvet}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage[scaled=0.98]{zi4}
+\usepackage{microtype}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{xcolor,amsmath,amssymb,textcomp}
+\usepackage{array,booktabs,tabularx,enumitem,caption,titlesec}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{colorlinks=true,urlcolor=blue!70!black,linkcolor=black,
+  pdftitle={Compiladores: Trabalho final},
+  pdfauthor={Guilherme Gamaliel Lima; Marco Antonio Reche Rigon}}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\emergencystretch=2em
+\titleformat{\section}{\Large\color{black!75}}{\thesection.}{0.4em}{}
+\titleformat{\subsection}{\large\color{black!65}}{\thesubsection}{0.5em}{}
+\captionsetup{font={small,it},labelfont={bf},justification=centering}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\definecolor{escuro}{HTML}{434C5A}
+\definecolor{claro}{HTML}{E8F0FA}
+\definecolor{fundo}{HTML}{F4F4F4}
+
+\lstset{
+  basicstyle=\ttfamily\small, columns=fullflexible, keepspaces=true,
+  breaklines=true, showstringspaces=false, upquote=true, extendedchars=true,
+  backgroundcolor=\color{fundo}, frame=single, rulecolor=\color{black!25},
+  aboveskip=8pt, belowskip=6pt, xleftmargin=4pt, xrightmargin=4pt,
+  literate={á}{{\'a}}1 {à}{{\`a}}1 {ã}{{\~a}}1 {â}{{\^a}}1 {é}{{\'e}}1
+   {ê}{{\^e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {õ}{{\~o}}1 {ô}{{\^o}}1 {ú}{{\'u}}1
+   {ç}{{\c c}}1 {Á}{{\'A}}1 {É}{{\'E}}1 {Ó}{{\'O}}1}
+\lstdefinestyle{fonte}{language=Python, numbers=left, numberstyle=\tiny\color{gray},
+  keywordstyle=\bfseries\color{blue!60!black}, xleftmargin=20pt}
+\lstdefinestyle{saida}{backgroundcolor=\color{black!85}, basicstyle=\ttfamily\footnotesize\color{white}}
+\lstdefinestyle{tabela}{basicstyle=\ttfamily\footnotesize, columns=fixed}
+
+\newcommand{\cod}[1]{\texttt{#1}}
+\newcommand{\nt}[1]{\textit{#1}}
+\newcommand{\T}[1]{\textbf{\texttt{#1}}}
+\newcommand{\exemplo}[1]{%
+  \noindent\begin{minipage}[t]{0.62\linewidth}\textbf{Código-fonte}
+  \lstinputlisting[style=fonte]{exemplos/#1.py}\end{minipage}\hfill
+  \begin{minipage}[t]{0.34\linewidth}\textbf{Saída}
+  \lstinputlisting[style=saida]{exemplos/#1.saida}\end{minipage}\par
+  Para rodar este exemplo, execute \cod{./executa.sh relatorio/exemplos/#1.py}
+  no diretório raiz do projeto.}
+
+\newsavebox{\caixaquadro}
+\newenvironment{quadro}
+ {\begin{lrbox}{\caixaquadro}\begin{minipage}{\dimexpr\linewidth-2\fboxsep-2\fboxrule}\small\raggedright}
+ {\end{minipage}\end{lrbox}\noindent\fbox{\usebox{\caixaquadro}}}
+
+\begin{document}
+
+\begin{center}
+  {\LARGE\color{black!65} Compiladores: Trabalho final}\\[14pt]
+  Guilherme Gamaliel Lima\\
+  Marco Antonio Reche Rigon
+\end{center}
+\vspace{10pt}
+
+\section*{Escopo do projeto}
+Desenvolver um compilador utilizando Flex, Bison e Jasmin para a gramática da
+Figura~\ref{fig:base}, que define uma linguagem parecida com Python, em que os
+blocos são delimitados por indentação. O compilador gera código para a JVM.
+
+\begin{figure}[h!]
+\caption{Gramática proposta}\label{fig:base}
+\begin{quadro}
+\nt{programa} $\to$ \nt{lista\_comandos}\\
+\nt{lista\_comandos} $\to$ \nt{comando} | \nt{comando} \nt{lista\_comandos}\\
+\nt{comando} $\to$ \nt{atribuicao} | \nt{expressao} | \nt{if} | \nt{while} | \nt{for} | \nt{funcao} | \nt{return} | \nt{import}\\
+\nt{atribuicao} $\to$ \nt{identificador} \T{=} \nt{expressao}\\
+\nt{expressao} $\to$ \nt{termo} | \nt{expressao} \T{+} \nt{termo} | \nt{expressao} \T{-} \nt{termo}\\
+\nt{termo} $\to$ \nt{fator} | \nt{termo} \T{*} \nt{fator} | \nt{termo} \T{/} \nt{fator}\\
+\nt{fator} $\to$ \nt{numero} | \nt{identificador} | \T{(} \nt{expressao} \T{)}\\
+\nt{if} $\to$ \T{if} \nt{condicao} \T{:} \nt{bloco} | \T{if} \nt{condicao} \T{:} \nt{bloco} \T{else} \T{:} \nt{bloco}\\
+\nt{while} $\to$ \T{while} \nt{condicao} \T{:} \nt{bloco}\\
+\nt{for} $\to$ \T{for} \nt{identificador} \T{in} \nt{expressao} \T{:} \nt{bloco}\\
+\nt{funcao} $\to$ \T{def} \nt{identificador} \T{(} \nt{parametros} \T{)} \T{:} \nt{bloco}\\
+\nt{parametros} $\to$ $\varepsilon$ | \nt{identificador} | \nt{identificador} \T{,} \nt{parametros}\\
+\nt{return} $\to$ \T{return} | \T{return} \nt{expressao}\\
+\nt{condicao} $\to$ \nt{expressao} \nt{op\_relacional} \nt{expressao}\\
+\nt{op\_relacional} $\to$ \T{==} | \T{!=} | \T{<} | \T{>} | \T{<=} | \T{>=}\\
+\nt{bloco} $\to$ \T{INIDEBL} \nt{lista\_comandos} \T{FIMDEBL}\\
+\nt{identificador} $\to$ \T{NOME}\\
+\nt{numero} $\to$ \T{NUMERO}
+\end{quadro}
+\end{figure}
+
+\section*{Resultados}
+\begin{enumerate}[nosep]
+  \item Descrição do ambiente de desenvolvimento (compilação, ambiente e linguagem);
+  \item Adaptação da gramática;
+  \item Especificação FLEX;
+  \item Especificação BISON;
+  \item Comentários sobre a implementação;
+  \item Geração de código;
+  \item Análise de exemplos;
+  \item Conclusão.
+\end{enumerate}
+
+\section{Descrição do ambiente de desenvolvimento}
+\begin{tabular}{@{}ll@{}}
+Sistema operacional: & \cod{Fedora Linux 44}\\
+Linguagem: & C\\
+Flex: & \cod{flex 2.6.4}\\
+Bison: & \cod{bison (GNU Bison) 3.8.2}\\
+Jasmin: & \cod{jasmin 2.4} (incluído em \cod{lib/jasmin.jar})\\
+GCC: & \cod{gcc (GCC) 16.2.1}\\
+Java: & \cod{OpenJDK 25.0.4.1}
+\end{tabular}
+
+\subsection*{Como compilar e utilizar este programa}
+O script \cod{./compila.sh} contém todos os comandos necessários:
+\begin{lstlisting}
+bison -d -o build/gramatica.tab.c src/gramatica.y
+flex -o build/lex.yy.c src/gramatica.l
+gcc -Isrc -Ibuild build/gramatica.tab.c build/lex.yy.c \
+    src/tabela.c src/semantico.c src/codigo.c -o analisador -lm
+\end{lstlisting}
+A ordem importa: o Bison gera \cod{gramatica.tab.h}, com os códigos dos tokens,
+que é incluído pelo arquivo gerado pelo Flex. Para usar o compilador:
+\begin{lstlisting}
+./executa.sh arquivo        # compila, monta com o Jasmin e executa na JVM
+./analisador arquivo        # somente análise e geração do arquivo .j
+./analisador -t arquivo     # imprime também a tabela de símbolos
+\end{lstlisting}
+
+\begin{figure}[h!]
+\centering
+\begin{tikzpicture}[font=\footnotesize,>=Stealth,node distance=14mm,
+  c/.style={draw,fill=claro,align=center,minimum height=10mm,inner sep=5pt}]
+\node[c](a){programa\\fonte};
+\node[c,right=of a](b){\texttt{analisador}\\(Flex + Bison + C)};
+\node[c,right=of b](d){Jasmin};
+\node[c,right=of d](e){JVM};
+\node[right=of e](f){saída};
+\draw[->](a)--(b); \draw[->](b)--node[above]{\texttt{.j}}(d);
+\draw[->](d)--node[above]{\texttt{.class}}(e); \draw[->](e)--(f);
+\end{tikzpicture}
+\caption{Etapas realizadas por \cod{executa.sh}}
+\end{figure}
+
+\section{Adaptação da gramática}
+A gramática proposta descreve programas, mas não permite mostrar um resultado
+nem chamar uma função. Para que a execução na JVM fosse útil, foram tomadas as
+decisões a seguir.
+
+\textbf{Impressão.} A regra \nt{comando} $\to$ \nt{expressao} já existia, mas não
+tinha efeito. Adotou-se que um comando formado só por uma expressão
+\textbf{imprime o seu valor}, como no modo interativo do Python. Isso não altera
+a gramática e permite imprimir em qualquer ponto do programa.
+
+\textbf{Chamada de função.} Sem chamadas, nenhuma função seria executada. A
+chamada foi acrescentada a \nt{fator}, portanto pode aparecer em qualquer
+expressão. Esta é a ampliação da linguagem em relação à gramática proposta.
+
+\textbf{Importação.} A regra \nt{import} não é definida na gramática proposta e
+foi assumida como \cod{import NOME}. Ela não gera código.
+
+\textbf{Regras auxiliares.} \nt{parametro} e \nt{inicio\_if} não alteram a
+linguagem: existem para que ações sejam executadas no momento certo da análise
+(declaração de cada parâmetro e emissão do salto entre os blocos de um
+\cod{if}/\cod{else}).
+
+\textbf{Iteração.} Como todos os valores são números, \cod{for i in n} significa
+\cod{for i in range(n)}, isto é, $i = 0, 1, \dots, n-1$.
+
+\begin{figure}[h!]
+\begin{quadro}
+\nt{fator} $\to$ \nt{numero} | \nt{identificador} | \nt{identificador} \T{(} \nt{argumentos} \T{)} | \T{(} \nt{expressao} \T{)}\\
+\nt{argumentos} $\to$ $\varepsilon$ | \nt{lista\_argumentos}\\
+\nt{lista\_argumentos} $\to$ \nt{expressao} | \nt{expressao} \T{,} \nt{lista\_argumentos}\\
+\nt{if} $\to$ \nt{inicio\_if} | \nt{inicio\_if} \T{else} \T{:} \nt{bloco}\\
+\nt{inicio\_if} $\to$ \T{if} \nt{condicao} \T{:} \nt{bloco}\\
+\nt{parametros} $\to$ $\varepsilon$ | \nt{parametro} | \nt{parametro} \T{,} \nt{parametros}\\
+\nt{parametro} $\to$ \nt{identificador}\\
+\nt{import} $\to$ \T{import} \nt{identificador}
+\end{quadro}
+\caption{Regras modificadas ou acrescentadas; as demais são iguais às da Figura~\ref{fig:base}}
+\end{figure}
+
+\section{Especificação FLEX}
+A especificação FLEX encontra-se no arquivo \cod{src/gramatica.l}, dividido em três
+seções: \cod{Definições}, com as bibliotecas, as funções de indentação, as opções
+e as macros; \cod{Regras}, com as expressões regulares e suas ações; e
+\cod{Código do usuário}, que está vazia, pois a \cod{main} fica em
+\cod{src/gramatica.y}.
+
+\begin{table}[h!]
+\small
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+\textbf{Padrão} & \textbf{Token} \\ \midrule
+\cod{if else while for in def return import} & Palavras reservadas (\cod{IF}, \cod{ELSE}, \dots) \\
+\cod{== != <= >= < >} & Operadores relacionais (\cod{IGUAL}, \cod{DIFERENTE}, \dots) \\
+\cod{= + - * / ( ) : ,} & O próprio caractere (código ASCII) \\
+\cod{[a-zA-Z\_][a-zA-Z0-9\_]*} & \cod{NOME}, com uma cópia do lexema \\
+\cod{[0-9]+} & \cod{NUMERO}, com o valor em \cod{double} \\
+Indentação no início da linha & \cod{INIDEBL}, \cod{FIMDEBL} ou nenhum \\
+Qualquer outro caractere & Erro léxico \\
+\bottomrule
+\end{tabularx}
+\caption{Tokens reconhecidos}
+\end{table}
+
+Vale o casamento mais longo e, em caso de empate, a regra escrita primeiro. Por
+isso as palavras reservadas vêm antes de \cod{NOME}: \cod{if} é palavra reservada
+e \cod{ifx} é um identificador.
+
+\subsection*{Indentação}
+Uma gramática livre de contexto não consegue comparar larguras de indentação, por
+isso o problema é resolvido no léxico. O estado exclusivo \cod{INDENT}, ativado
+no início de cada linha, mede os espaços (um TAB avança até a próxima coluna
+múltipla de 4), e uma pilha guarda a largura de cada bloco aberto:
+\begin{lstlisting}
+para cada linha não vazia, com largura w:
+    se w > topo:  empilha w;  emite INIDEBL
+    senão:
+        enquanto w < topo:  desempilha;  conta um FIMDEBL
+        se w != topo:  erro "indentação inconsistente"
+no fim do arquivo:  emite um FIMDEBL para cada nível ainda empilhado
+\end{lstlisting}
+Um recuo pode fechar vários blocos, mas \cod{yylex()} retorna um token por
+chamada. Os demais ficam contados em \cod{fimdebl\_pendentes} e são entregues nas
+chamadas seguintes, antes de qualquer nova leitura.
+
+\section{Especificação BISON}
+A especificação BISON encontra-se no arquivo \cod{src/gramatica.y}, com as seções:
+\cod{Definições}, com bibliotecas e protótipos; \cod{Declarações}, com os tokens,
+os tipos e a \cod{union}; \cod{Regras}, com a gramática e suas ações; e
+\cod{Código do usuário}, com \cod{yyerror}, \cod{main} e as funções que definem o
+nome da classe e do arquivo de saída. O analisador gerado é ascendente, do tipo
+LALR(1).
+
+\textbf{Precedência.} Vem da estratificação \nt{expressao}/\nt{termo}/\nt{fator},
+sem \cod{\%left} ou \cod{\%right}. A recursão à esquerda torna os operadores
+associativos à esquerda.
+
+\textbf{Localização e erros.} \cod{\%locations} mantém a linha de cada símbolo,
+para apontar a linha exata dos erros semânticos, e
+\cod{\%define parse.error verbose} informa o token encontrado e os esperados.
+
+\textbf{Conflitos.} Como não há separador de comandos, a gramática tem 5 conflitos
+\textit{shift/reduce} conhecidos, declarados com \cod{\%expect 5} e resolvidos por
+\textit{shift}:
+\begin{itemize}[nosep]
+  \item 3 do \cod{return}, quando o próximo token (\cod{NOME}, \cod{NUMERO} ou
+  \cod{(}) pode iniciar uma expressão: ela é associada ao \cod{return};
+  \item 2 da chamada, quando um nome é seguido de \cod{(}: vale a chamada.
+\end{itemize}
+
+\section{Comentários sobre a implementação}
+Não é construída uma árvore sintática. A análise semântica e a geração de código
+ocorrem nas ações das regras, numa única passada (tradução dirigida pela sintaxe).
+O Bison reduz as regras em pós-ordem, de baixo para cima: os operandos são
+reduzidos antes do operador, que é a ordem exigida por uma máquina de pilha como a
+JVM. A Figura~\ref{fig:arvore} mostra o processo para o código \cod{x = 10}. A
+árvore é apenas conceitual.
+
+\begin{figure}[h!]
+\centering
+\begin{tikzpicture}[font=\footnotesize,>=Stealth,
+  n/.style={draw=black!50,fill=claro,minimum height=6mm,inner sep=4pt},
+  k/.style={fill=escuro,text=white,font=\ttfamily\footnotesize,align=left,inner sep=5pt}]
+\node[n](at){atribuicao};
+\node[n,below=8mm of at](ig){\texttt{=}};
+\node[n,left=14mm of ig](id){identificador};
+\node[n,right=14mm of ig](ex){expressao};
+\node[n,below=5mm of id](no){\texttt{NOME} (x)};
+\node[n,below=5mm of ex](te){termo};
+\node[n,below=5mm of te](fa){fator};
+\node[n,below=5mm of fa](nu){numero};
+\node[n,below=5mm of nu](nt){\texttt{NUMERO} (10)};
+\foreach \a/\b in {id/at,ig/at,ex/at,no/id,te/ex,fa/te,nu/fa,nt/nu} \draw[->](\a)--(\b);
+\node[k,right=14mm of nu](c1){ldc2\_w 10\\l2d};
+\node[k,right=32mm of at](c2){putstatic exemplo/x D};
+\draw[->,dashed](nu)--node[above]{1º}(c1);
+\draw[->,dashed](at)--node[above]{2º}(c2);
+\end{tikzpicture}
+\caption{Reduções de \cod{x = 10} e as instruções emitidas por elas}\label{fig:arvore}
+\end{figure}
+
+Quando algo precisa ocorrer antes do fim da regra, usa-se uma \textbf{ação no meio
+da regra}. É o caso da abertura do escopo de uma função, feita antes dos
+parâmetros e do corpo, e do rótulo inicial do \cod{while}, emitido antes da
+condição.
+
+\subsection{Tabela de símbolos}
+Implementada em \cod{src/tabela.c}, é consultada pela semântica (``o que é este
+nome?'') e pela geração de código (``onde está o seu valor?''). É uma pilha de
+escopos, e cada escopo é uma tabela \textit{hash} de 31 baldes (função djb2, com
+encadeamento). Há um escopo global e um por função; \cod{if}, \cod{while} e
+\cod{for} não abrem escopo, como em Python.
+
+\begin{figure}[h!]
+\centering
+\begin{tikzpicture}[font=\footnotesize,>=Stealth,
+  e/.style={draw,fill=claro,minimum width=75mm,minimum height=7mm}]
+\node[e](a){escopo \texttt{interna} (nível 2): q};
+\node[e,below=6mm of a](b){escopo \texttt{externa} (nível 1): p, interna};
+\node[e,below=6mm of b](c){escopo \texttt{global} (nível 0): math, externa, x, y};
+\node[left=10mm of a](t){\texttt{atual}};
+\draw[->](t)--(a); \draw[->](a)--node[right]{\texttt{pai}}(b); \draw[->](b)--node[right]{\texttt{pai}}(c);
+\end{tikzpicture}
+\caption{Pilha de escopos durante a análise de uma função aninhada}
+\end{figure}
+
+\begin{table}[h!]
+\small
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+\textbf{Campo} & \textbf{Conteúdo} \\ \midrule
+\cod{nome} & Identificador \\
+\cod{categoria} & Variável, parâmetro, função ou módulo \\
+\cod{linha} & Linha da declaração \\
+\cod{usos} & Quantas vezes foi lido em expressões \\
+\cod{num\_params} & Número de parâmetros (funções) \\
+\cod{nome\_jvm} & Nome do método na JVM (funções), como \cod{externa\$dobro} \\
+\cod{slot} & \textit{Slot} local na JVM, ou $-1$ para campo estático \\
+\bottomrule
+\end{tabularx}
+\caption{Principais campos de um símbolo}
+\end{table}
+
+Declarações são procuradas apenas no escopo atual (\cod{ts\_busca\_local}); usos,
+do escopo atual até o global (\cod{ts\_busca}), encontrando a declaração mais
+interna. Cada escopo é destruído ao fechar, de modo que a tabela contém sempre
+exatamente os nomes visíveis naquele ponto.
+
+\subsection{Análise semântica}
+As verificações estão em \cod{src/semantico.c}. Erros léxicos e sintáticos interrompem
+a análise no primeiro; erros semânticos são todos listados, e o arquivo \cod{.j}
+só é gerado se não houver erros. São \textbf{erros}:
+\begin{itemize}[nosep]
+  \item usar um nome não declarado, ou função ou módulo como valor numérico;
+  \item chamar algo que não é função, ou com número errado de argumentos;
+  \item usar variável local da função externa (\textit{closure});
+  \item atribuir valor a uma função ou a um módulo;
+  \item redeclarar função no mesmo escopo ou repetir parâmetro;
+  \item usar \cod{return} fora de função;
+  \item importar um nome já usado por variável ou função;
+  \item dividir por uma constante zero, inclusive \cod{x / (3 - 3)}.
+\end{itemize}
+São \textbf{avisos}: importar um módulo duas vezes e nunca ler uma variável ou um
+parâmetro. A divisão por zero é detectada por dobramento de constantes: cada
+expressão leva um atributo \cod{InfoExpr}, que diz se o valor é conhecido em tempo
+de compilação e qual é ele.
+
+\section{Geração de código}
+O gerador (\cod{src/codigo.c}) emite assembly Jasmin. Todos os valores são
+\cod{double}, que ocupa 2 \textit{slots} na JVM.
+
+\begin{table}[h!]
+\small
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+\textbf{Construção} & \textbf{Código gerado} \\ \midrule
+Código global & Método \cod{main} \\
+Variável global & Campo estático: \cod{getstatic} / \cod{putstatic} \\
+Parâmetro ou variável local & \cod{dload n} / \cod{dstore n} \\
+Número inteiro & \cod{dconst\_0}, \cod{dconst\_1} ou \cod{ldc2\_w N} + \cod{l2d} \\
+\cod{+ - * /} & \cod{dadd}, \cod{dsub}, \cod{dmul}, \cod{ddiv} \\
+\cod{def f(a, b)} & \cod{.method public static f(DD)D} \\
+\cod{f(e1, e2)} & Código dos argumentos e \cod{invokestatic} \\
+\cod{return e} / \cod{return} & Código de \cod{e} ou \cod{dconst\_0}, e \cod{dreturn} \\
+Expressão como comando & Código da expressão e \cod{invokestatic} de \cod{imprime(D)V} \\
+Comparação & \cod{dcmpl} ou \cod{dcmpg} e um salto se a condição for falsa \\
+\bottomrule
+\end{tabularx}
+\caption{Tradução das construções da linguagem}
+\end{table}
+
+A Figura~\ref{fig:if} mostra a lógica de um \cod{if}/\cod{else}: vermelho indica o
+caminho se a condição for falsa, e verde, se for verdadeira.
+
+\begin{figure}[h!]
+\centering
+\begin{tikzpicture}[font=\footnotesize,>=Stealth,node distance=4mm,
+  k/.style={fill=escuro,text=white,minimum width=50mm,minimum height=7mm},
+  b/.style={draw=black!40,fill=claro,minimum width=50mm,minimum height=7mm}]
+\node[b](c){código da condição};
+\node[k,below=of c](i){\texttt{dcmpX / ifXX Lfalso}};
+\node[b,below=of i](t){bloco do \texttt{if}};
+\node[k,below=of t](g){\texttt{goto Lfim}};
+\node[k,below=of g](l){\texttt{Lfalso:}};
+\node[b,below=of l](e){bloco do \texttt{else}};
+\node[k,below=of e](f){\texttt{Lfim:}};
+\draw[->](c)--(i);
+\draw[->,green!50!black,thick](i)--(t); \draw[->,green!50!black,thick](t)--(g);
+\draw[->,green!50!black,thick](g.west)--++(-10mm,0)|-(f.west);
+\draw[->,red!80!black,thick](i.east)--++(10mm,0)|-(l.east);
+\draw[->,red!80!black,thick](l)--(e); \draw[->,red!80!black,thick](e)--(f);
+\end{tikzpicture}
+\caption{Código gerado para \cod{if}/\cod{else} (simplificado)}\label{fig:if}
+\end{figure}
+
+No \cod{while}, um rótulo é emitido antes da condição, e um \cod{goto} ao fim do
+bloco volta a ele. No \cod{for}, o limite é calculado uma vez e um contador oculto
+controla o laço; alterar a variável no corpo não muda a iteração.
+
+Cada método é montado em um \textit{buffer}, pois \cod{.limit stack} e
+\cod{.limit locals} só são conhecidos ao fim. Os \textit{buffers} formam uma pilha
+paralela à de escopos, o que permite funções aninhadas. Outras decisões:
+\begin{itemize}[nosep]
+  \item as variáveis locais são zeradas no início do método, pois o verificador da
+  JVM rejeita a leitura de um \textit{slot} possivelmente não escrito;
+  \item todo método termina com um retorno implícito de 0;
+  \item inteiros são carregados como \cod{long} e convertidos, porque o Jasmin 2.4
+  lê literais \cod{double} com precisão de \cod{float};
+  \item \cod{imprime} mostra valores inteiros sem casa decimal (\cod{11} em vez de
+  \cod{11.0}).
+\end{itemize}
+
+\clearpage
+\subsection*{Exemplo de código gerado}
+Trechos de \cod{media.j}, com comentários acrescentados. O método \cod{imprime}
+foi omitido; a saída do programa é \cod{7.5}.
+
+\lstinputlisting[style=fonte]{exemplos/media.py}
+\par
+\noindent\begin{minipage}[t]{0.48\linewidth}
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize]
+.method public static media(DD)D
+    .limit stack 4
+    .limit locals 6
+    dconst_0      ; zera m
+    dstore 4
+    dload 0       ; a
+    dload 2       ; b
+    dadd
+    ldc2_w 2
+    l2d
+    ddiv
+    dstore 4      ; m
+    dload 4
+    dreturn
+    dconst_0      ; retorno padrão
+    dreturn
+.end method
+\end{lstlisting}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\linewidth}
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize]
+.method public static main([Ljava/lang/String;)V
+    .limit stack 4
+    .limit locals 1
+    ldc2_w 5
+    l2d
+    putstatic media/x D
+    getstatic media/x D
+    dconst_0
+    dcmpl
+    ifle L0       ; x > 0 é falso
+    getstatic media/x D
+    ldc2_w 10
+    l2d
+    invokestatic media/media(DD)D
+    putstatic media/x D
+    goto L1
+L0:
+    dconst_0
+    putstatic media/x D
+L1:
+    getstatic media/x D
+    invokestatic media/imprime(D)V
+    return
+.end method
+\end{lstlisting}
+\end{minipage}
+
+\clearpage
+\section{Análise de exemplos}
+Os exemplos abaixo demonstram algumas das funcionalidades do compilador, que podem
+ser combinadas em programas mais complexos. As saídas foram obtidas pela execução
+dos programas.
+
+\subsection{Operadores aritméticos}
+Demonstra precedência, parênteses, divisão fracionária e associatividade à
+esquerda: \cod{8 - 3 - 2} resulta em 3. Cada expressão isolada é impressa.
+
+\exemplo{aritmetica}
+
+\subsection{Condicionais e estruturas de repetição}
+Encontra o menor de três números com \cod{if} e, com \cod{while}, imprime do menor
+até 1. Depois, um \cod{for} com \cod{if}/\cod{else} percorre 0, 1 e 2, imprimindo
+100 no lugar do 1.
+
+\exemplo{menor}
+
+\clearpage
+\subsection{Funções: fatorial recursivo}
+Demonstra parâmetros, \cod{return}, recursão e atribuição do retorno a uma
+variável. A recursão é possível porque a função é inserida na tabela de símbolos
+antes da análise do seu corpo.
+
+\exemplo{fatorial}
+
+\subsection{Escopos, variáveis globais e funções aninhadas}
+A atribuição a \cod{total} em \cod{externa} cria uma variável local, e a global
+mantém o valor 100. A função aninhada \cod{dobro} torna-se o método
+\cod{externa\$dobro}.
+
+\exemplo{escopos}
+
+Com a opção \cod{-t}, a tabela de símbolos é impressa conforme os escopos fecham:
+\lstinputlisting[style=tabela]{exemplos/escopos.tabela}
+
+\clearpage
+\subsection{Detecção de erros}
+\textbf{Erro léxico:} o caractere \cod{\$} não pertence à linguagem.
+\lstinputlisting[style=fonte]{exemplos/lexico.py}
+\lstinputlisting[style=saida]{exemplos/lexico.saida}
+
+\textbf{Erro de indentação:} o recuo da linha 4 não corresponde a nenhum bloco
+aberto.
+\lstinputlisting[style=fonte]{exemplos/indent.py}
+\lstinputlisting[style=saida]{exemplos/indent.saida}
+
+\textbf{Erro sintático} (arquivo \cod{testes/teste-erro}): falta \cod{:} ao fim da
+condição da linha 6. O erro é acusado na linha 7, onde está o token inesperado.
+\lstinputlisting[style=fonte]{../testes/teste-erro}
+\lstinputlisting[style=saida]{exemplos/teste-erro.saida}
+
+\clearpage
+\textbf{Erros semânticos} (arquivo \cod{testes/teste-semantico}): todos os erros são
+listados em uma única execução.
+\lstinputlisting[style=fonte]{../testes/teste-semantico}
+\lstinputlisting[style=saida]{exemplos/teste-semantico.saida}
+
+\subsection{Teste completo}
+O arquivo \cod{testes/teste-execucao} reúne recursão, laços, funções aninhadas, função sem
+\cod{return}, divisão fracionária e números grandes. A saída obtida é idêntica à
+esperada, o que pode ser conferido com:
+\begin{lstlisting}
+./executa.sh testes/teste-execucao 2>/dev/null | diff - testes/teste-execucao.esperado
+\end{lstlisting}
+
+\section{Conclusão}
+O compilador desenvolvido cobre todas as etapas, da leitura do código-fonte à
+execução na JVM, e suporta expressões, condicionais, laços, funções recursivas e
+funções aninhadas. A tradução dirigida pela sintaxe permitiu verificar e gerar
+código em uma passada, em tempo linear no tamanho da entrada, sem montar uma
+árvore. A tabela de símbolos mostrou-se a estrutura central, pois liga a análise
+semântica à geração de código.
+
+Os pontos mais delicados foram a conversão da indentação em tokens, a emissão dos
+rótulos na posição correta durante a análise ascendente e as exigências do
+verificador de bytecode da JVM. Algumas limitações permanecem:
+\begin{itemize}[nosep]
+  \item o único tipo é numérico: não há strings nem listas, e os literais são
+  inteiros;
+  \item não há comentários, nem \cod{and}, \cod{or} e \cod{not} nas condições;
+  \item \cod{for i in n} existe apenas com o sentido de \cod{range(n)};
+  \item não há \textit{closures}, e nomes devem ser declarados antes do uso;
+  \item \cod{return} sem valor deve ser o último comando do bloco;
+  \item um comando não pode iniciar com \cod{(} logo após outro terminado em nome;
+  \item a análise para no primeiro erro léxico ou sintático;
+  \item não há análise de fluxo: uma variável atribuída só em um \cod{if} não
+  executado vale 0;
+  \item divisão por zero em tempo de execução resulta em \cod{Infinity} ou
+  \cod{NaN}.
+\end{itemize}
+Várias dessas limitações poderiam ser resolvidas com novas regras na gramática e
+suas ações. Um token de fim de linha, por exemplo, atuaria como separador de
+comandos e permitiria eliminar os conflitos conhecidos.
+
+\section*{Referências Bibliográficas}
+\begin{flushleft}
+AHO, Alfred V. et al. \textbf{Compilers}: principles, techniques, and tools. 2nd ed.
+Pearson, 2007.
+
+DEREMER, Frank; PENNELLO, Thomas. Efficient computation of LALR(1) look-ahead sets.
+\textbf{ACM Transactions on Programming Languages and Systems}, v. 4, n. 4,
+p. 615--649, 1982.
+
+\textbf{GNU Bison}: manual. Disponível em: \url{https://www.gnu.org/software/bison/manual/}
+
+\textbf{Flex}: the fast lexical analyzer. Disponível em: \url{https://github.com/westes/flex}
+
+\textbf{Jasmin}: an assembler for the Java Virtual Machine. Disponível em:
+\url{https://jasmin.sourceforge.net/}
+
+LINDHOLM, Tim et al. \textbf{The Java Virtual Machine Specification}. Disponível em:
+\url{https://docs.oracle.com/javase/specs/}
+\end{flushleft}
+
+\end{document}
